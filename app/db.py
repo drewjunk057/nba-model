@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS games (
     closing_home_spread  REAL,                   -- negative = home favoured
     closing_total        REAL,
     home_moneyline       INTEGER,
-    away_moneyline       INTEGER
+    away_moneyline       INTEGER,
+    open_home_spread     REAL,                   -- first line the book posted
+    open_total           REAL
 );
 CREATE INDEX IF NOT EXISTS ix_games_date ON games(date);
 
@@ -95,6 +97,15 @@ CREATE TABLE IF NOT EXISTS alerts (
     result TEXT, closing_home_spread REAL, settled_at TEXT
 );
 
+-- Early-line picks: the stats-only model 5+ points off the opening line.
+-- Recorded once, at the line when it fired; graded separately.
+CREATE TABLE IF NOT EXISTS early_picks (
+    game_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, model_version TEXT,
+    side_team TEXT NOT NULL, side_is_home INTEGER NOT NULL, home_spread REAL NOT NULL,
+    open_home_spread REAL, model_home_spread REAL, edge_points REAL,
+    result TEXT, closing_home_spread REAL, settled_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     run_at TEXT PRIMARY KEY, as_of TEXT, ingested INTEGER, settled INTEGER,
     predicted INTEGER, retrained INTEGER, model_version TEXT, notes TEXT
@@ -121,6 +132,10 @@ def session():
 def init_db():
     with session() as con:
         con.executescript(SCHEMA)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(games)")}
+        for c in ("open_home_spread", "open_total"):      # databases made before opening lines were kept
+            if c not in cols:
+                con.execute(f"ALTER TABLE games ADD COLUMN {c} REAL")
 
 
 def read_df(sql, params=()):

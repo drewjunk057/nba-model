@@ -26,8 +26,11 @@ from ..db import init_db, session
 
 GAME_COLS = ["game_id", "date", "season", "tip_time", "prediction_timestamp",
              "home_team", "away_team", "home_score", "away_score",
-             "closing_home_spread", "closing_total", "home_moneyline", "away_moneyline"]
-LINE_COLS = ["closing_home_spread", "closing_total", "home_moneyline", "away_moneyline"]
+             "closing_home_spread", "closing_total", "home_moneyline", "away_moneyline",
+             "open_home_spread", "open_total"]
+OPTIONAL_GAME_COLS = ["open_home_spread", "open_total"]
+LINE_COLS = ["closing_home_spread", "closing_total", "home_moneyline", "away_moneyline",
+             "open_home_spread", "open_total"]
 BOX_COLS = ["game_id", "team", "opp", "is_home", "pts", "poss", "fga", "fgm",
             "fg3m", "fta", "ftm", "tov", "orb", "drb", "opp_drb"]
 INJ_COLS = ["game_id", "team", "player", "is_star", "minutes_share", "status", "reported_at"]
@@ -72,6 +75,9 @@ def ingest_feed(feed_dir: Path, as_of: date, lookahead_days: int = 7) -> dict:
     box = pd.read_csv(feed_dir / "team_box.csv", dtype={"game_id": str})
     inj = pd.read_csv(feed_dir / "injuries.csv", dtype={"game_id": str})
     teams = pd.read_csv(feed_dir / "teams.csv")
+    for c in OPTIONAL_GAME_COLS:                     # feeds without opening lines
+        if c not in games.columns:
+            games[c] = None
     _require(games, GAME_COLS, "games.csv")
     _require(box, [c for c in BOX_COLS if c != "poss"], "team_box.csv")
     _require(inj, INJ_COLS, "injuries.csv")

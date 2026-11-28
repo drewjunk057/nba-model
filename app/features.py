@@ -259,6 +259,12 @@ FEATURE_SETS = {
     "total": SHARED + TOTAL_EXTRA,
     "margin": [f for f in SHARED + SPREAD_EXTRA if f not in MARKET_COLS] + IMPACT_COLS,
 }
+# early-line model: the margin model's stats with nothing about who's missing
+# (no injury, star, missing-minutes or rotation inputs), so its view of a game
+# can be compared with the opening line before any news comes out
+AVAILABILITY_KEYS = ("star_out", "star_questionable", "missing_minutes", "rotation_continuity",
+                     "continuity_diff", "missing_impact", "impact_diff")
+FEATURE_SETS["early"] = [f for f in FEATURE_SETS["margin"] if not any(k in f for k in AVAILABILITY_KEYS)]
 
 
 def game_features(games: pd.DataFrame, tf: pd.DataFrame, inj: pd.DataFrame | None = None) -> pd.DataFrame:

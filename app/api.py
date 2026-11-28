@@ -78,6 +78,7 @@ def _game_payload(row, pred, out_map=None) -> dict:
         prediction_timestamp=row.prediction_timestamp,
         home_team=row.home_team, away_team=row.away_team,
         market=dict(home_spread=_f(row.closing_home_spread, 1), total=_f(row.closing_total, 1),
+                    open_home_spread=_f(getattr(row, "open_home_spread", None), 1),
                     home_moneyline=None if pd.isna(row.home_moneyline) else int(row.home_moneyline),
                     away_moneyline=None if pd.isna(row.away_moneyline) else int(row.away_moneyline),
                     home_win_prob=mkt_p),
@@ -226,6 +227,11 @@ def games(date: str):
     for g in payloads:
         if g["game_id"] in al:
             g["alert"] = al[g["game_id"]]
+    from .early import active as early_active
+    ea = early_active([g["game_id"] for g in payloads])
+    for g in payloads:
+        if g["game_id"] in ea:
+            g["early_pick"] = ea[g["game_id"]]
     from .fouls import leaders, team_totals
     for g in payloads:
         try:
@@ -520,8 +526,9 @@ def _record():
         c["avg_points"] = round(c["points"] / c["n"], 2) if c["n"] else None
         c["points"] = round(c["points"], 1)
     from .alerts import summary as alert_summary
+    from .early import summary as early_summary
     return dict(record=tallies, clv=clv, pending=pending, graded=len(picks) - pending, picks=picks[:200],
-                break_even=0.524, alerts=alert_summary())
+                break_even=0.524, alerts=alert_summary(), early=early_summary())
 
 
 _refresh_lock = threading.Lock()

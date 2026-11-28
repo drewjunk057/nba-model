@@ -39,6 +39,8 @@ def _needs_retrain(as_of: date) -> bool:
     meta = ModelBundle().meta
     if "anchored" not in meta:          # trained before the anchored total/margin models: retrain once
         return True
+    if "early" not in meta.get("anchored", []):   # trained before the early-line model: retrain once
+        return True
     trained = date.fromisoformat(meta.get("trained_as_of", meta["trained_through"]))
     return (as_of - trained).days >= RETRAIN_EVERY_DAYS
 
@@ -150,10 +152,19 @@ def run_nightly(as_of: date | None = None, force_retrain: bool = False,
         import logging
         logging.getLogger("alerts").warning("alert scan failed: %r", e)
         new_alerts = []
+    from . import early
+    settled += early.settle()
+    try:
+        new_early = early.scan(gf, bundle)
+    except Exception as e:                      # early-line picks must never break the update
+        import logging
+        logging.getLogger("early").warning("early-line scan failed: %r", e)
+        new_early = []
     drift = drift_report(gf, bundle)
 
     summary = dict(as_of=as_of.isoformat(), ingested=ing["new_results"], upcoming=ing["upcoming"],
                    settled=settled, predicted=predicted, retrained=bool(retrained), alerts=len(new_alerts),
+                   early_picks=len(new_early),
                    model_version=bundle.version, drift=drift)
     with session() as con:
         con.execute("INSERT OR REPLACE INTO pipeline_runs VALUES (?,?,?,?,?,?,?,?)",

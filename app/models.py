@@ -11,6 +11,10 @@
   margin  LightGBM regressor boosted FROM our rating-based spread, on stats +
           who's missing, NO market inputs -> the model's own point spread, used
           only for injury alerts
+  early   the margin model without anything about who's missing -> a pure
+          stats point spread, compared with the OPENING line for early-line
+          picks (5+ points apart: 55.2% / 53.5% vs the opener in 2024-25 /
+          2025-26, about 50% vs the closing line, so only an early bet works)
 
 Evaluation is walk-forward: hold out the most recent completed season,
 train on everything before it, early-stop on the season before that.
@@ -36,9 +40,10 @@ from sklearn.preprocessing import StandardScaler
 from .config import MODEL_DIR
 from .features import FEATURE_SETS
 
-TARGETS = {"win": "home_win", "spread": "home_covers", "total": "total_points", "margin": "home_margin"}
-KINDS = ("win", "spread", "total", "margin")
-REGRESSORS = ("total", "margin")
+TARGETS = {"win": "home_win", "spread": "home_covers", "total": "total_points", "margin": "home_margin",
+           "early": "home_margin"}
+KINDS = ("win", "spread", "total", "margin", "early")
+REGRESSORS = ("total", "margin", "early")
 
 LGB_PARAMS = dict(
     learning_rate=0.02, num_leaves=15, min_child_samples=40, subsample=0.8,
@@ -48,7 +53,8 @@ LGB_PARAMS = dict(
 # the anchored models only nudge their starting point, so they're kept small
 # and heavily regularized
 WIN_PARAMS = dict(LGB_PARAMS, num_leaves=7, min_child_samples=120, reg_lambda=10.0, colsample_bytree=0.5)
-ANCHORED = ("win", "total", "margin")
+ANCHORED = ("win", "total", "margin", "early")
+EARLY_MIN_EDGE = 5.0   # early-line pick: model vs opening line, points
 
 
 def market_logit(d: pd.DataFrame) -> np.ndarray:
@@ -67,7 +73,7 @@ def anchor(kind: str, d: pd.DataFrame) -> np.ndarray | None:
         return market_logit(d)
     if kind == "total":
         return d["closing_total"].astype(float).fillna(d["internal_total"].astype(float)).fillna(225.0).values
-    if kind == "margin":                  # our own rating-based line: no market input
+    if kind in ("margin", "early"):       # our own rating-based line: no market input
         return -d["internal_spread"].astype(float).fillna(-2.8).values
     return None
 
@@ -185,6 +191,10 @@ def evaluate(gf: pd.DataFrame) -> dict:
         m = _fit_lgb(kind, X[trall], y[trall], rounds=best_rounds[kind], init=sub(trall))
         p = _predict(kind, m, X[te], init=sub(te))
 
+        if kind == "early":
+            report["models"][kind] = _early_report(d[te], y[te], p, best_rounds[kind])
+            report["sigma_early"] = report["models"][kind]["sigma"]
+            continue
         if kind == "margin":
             resid = y[te] - p
             sigma_margin = float(np.std(resid))
@@ -243,6 +253,23 @@ def evaluate(gf: pd.DataFrame) -> dict:
     return report
 
 
+def _early_report(d, y, p, rounds) -> dict:
+    """Holdout check of the early-line rule: model vs the opening line."""
+    resid = y - p
+    out = dict(n=int(len(y)), mae=float(np.mean(np.abs(resid))), sigma=float(np.std(resid)), rounds=rounds,
+               note="No market or availability inputs. Early-line picks: 5+ points off the opening line.")
+    if "open_home_spread" in d:
+        line = d["open_home_spread"].astype(float).values
+        cov = y.values + line
+        edge = p + line
+        ok = ~np.isnan(line) & (cov != 0)
+        for th in (3.0, 4.0, EARLY_MIN_EDGE, 6.0):
+            m = ok & (np.abs(edge) >= th)
+            if m.sum():
+                out[f"vs_open_edge_{th:g}"] = dict(bets=int(m.sum()), win_rate=round(float(((edge[m] > 0) == (cov[m] > 0)).mean()), 3))
+    return out
+
+
 def train_production(gf: pd.DataFrame, report: dict, as_of: str | None = None) -> str:
     """Fit on all completed games, save a new versioned bundle, mark it current."""
     played = gf[gf.home_score.notna()]
@@ -270,6 +297,7 @@ def train_production(gf: pd.DataFrame, report: dict, as_of: str | None = None) -
         trained_through=str(played.date.max()), trained_as_of=as_of or datetime.now().date().isoformat(),
         n_train=n_train,
         features=FEATURE_SETS, sigma_total=report["sigma"], sigma_margin=report.get("sigma_margin"),
+        sigma_early=report.get("sigma_early"), early_min_edge=EARLY_MIN_EDGE,
         win_anchor="market", anchored=list(ANCHORED),
         importances=importances,
         evaluation={k: v for k, v in report.items() if k != "backtest"},
@@ -325,6 +353,16 @@ class ModelBundle:
                 order = np.argsort(-np.abs(contrib[i]))[:n_drivers]
                 drivers = [dict(feature=feats[j], value=_num(X.iat[i, j]),
                                 impact=round(float(contrib[i, j]), 4)) for j in order]
+                if kind == "early":
+                    em = float(pred[i])
+                    out[i]["early_margin"] = round(em, 1)
+                    line = rows["closing_home_spread"].iat[i]
+                    if pd.notna(line):
+                        out[i]["early_edge_points"] = round(em + float(line), 1)   # >0: likes home vs current line
+                    if "open_home_spread" in rows and pd.notna(rows["open_home_spread"].iat[i]):
+                        out[i]["early_open_edge_points"] = round(em + float(rows["open_home_spread"].iat[i]), 1)
+                    out[i].setdefault("drivers", {})[kind] = drivers
+                    continue
                 if kind == "margin":
                     mm = float(pred[i])
                     out[i]["model_margin"] = round(mm, 1)
