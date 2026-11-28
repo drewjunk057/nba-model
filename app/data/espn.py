@@ -345,8 +345,13 @@ def fetch(out_dir: Path, cache_dir: Path, seasons: list[int], today: date | None
         cache = Cache(cache_dir / f"espn_{yr}.json.gz")
         sb, sm = cache.data["scoreboards"], cache.data["summaries"]
         days = list(season_dates(yr, today, lookahead))
-        # past days with all games final never change: fetch once
-        need = [d for d in days if d.isoformat() not in sb or d >= today - timedelta(days=2)]
+        # past days with all games final never change: fetch once. A day cached
+        # before its games finished (the 7-day lookahead, or a PC that was off
+        # for a few days) is fetched again until every game on it is final.
+        def _unfinished(d):
+            return d < today and any(not g["completed"] for g in sb.get(d.isoformat(), [])
+                                     if g.get("status_name") not in ("STATUS_POSTPONED", "STATUS_CANCELED"))
+        need = [d for d in days if d.isoformat() not in sb or d >= today - timedelta(days=2) or _unfinished(d)]
         progress(f"{yr - 1}-{str(yr)[2:]}: {len(days)} days, fetching {len(need)} scoreboards")
         with ThreadPoolExecutor(workers) as ex:
             futs = {ex.submit(_get, f"{BASE}/scoreboard?dates={d:%Y%m%d}&limit=50"): d for d in need}

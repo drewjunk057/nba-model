@@ -66,7 +66,7 @@ def copy_seed():
 
 
 TASK_NAME = "NBA Predictor update"
-SCHEDULE_VERSION = "schedule-v2"      # bump when the triggers change
+SCHEDULE_VERSION = "schedule-v3"      # bump when the triggers change
 
 
 def ensure_schedule():
@@ -82,7 +82,7 @@ def ensure_schedule():
 
 def schedule_updates():
     """Register (or refresh) a Windows scheduled task that updates the data at
-    4:00 AM and every 30 minutes from 8 AM to 8 PM (injury alerts), hidden,
+    4:00 AM and every 10 minutes from 8 AM to 8 PM (injury alerts), hidden,
     catching up after sleep."""
     import os
     import subprocess as sp
@@ -98,9 +98,9 @@ def schedule_updates():
         f"$a = New-ScheduledTaskAction -Execute {q(exe)} -Argument '-m scripts.scheduled_update' -WorkingDirectory {q(ROOT)}",
         "$t1 = New-ScheduledTaskTrigger -Daily -At 4:00AM",
         "$t2 = New-ScheduledTaskTrigger -Daily -At 8:00AM",
-        # every 30 minutes from 8 AM to 8 PM: catches injury news before tip-off
+        # every 10 minutes from 8 AM to 8 PM: catches injury news before the line moves
         "$t2.Repetition = (New-ScheduledTaskTrigger -Once -At 8:00AM -RepetitionInterval "
-        "(New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Hours 12)).Repetition",
+        "(New-TimeSpan -Minutes 10) -RepetitionDuration (New-TimeSpan -Hours 12)).Repetition",
         "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries "
         "-DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 50) -MultipleInstances IgnoreNew",
         f"Register-ScheduledTask -TaskName {q(TASK_NAME)} -Action $a -Trigger $t1,$t2 -Settings $s "
@@ -115,7 +115,7 @@ def schedule_updates():
         status.write_text(f"{datetime.now():%Y-%m-%d %H:%M}  {'registered' if ok else 'FAILED'}  {SCHEDULE_VERSION}  "
                           f"exe={exe}\n{r.stdout}{r.stderr}", encoding="utf-8")
         if ok:
-            print("Automatic updates are on: 4:00 AM, then every 30 minutes from 8 AM to 8 PM.")
+            print("Automatic updates are on: 4:00 AM, then every 10 minutes from 8 AM to 8 PM.")
         else:
             print("Couldn't set up automatic updates (details in data\\schedule_status.txt).")
     except Exception as e:  # never block the app over this
