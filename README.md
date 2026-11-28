@@ -22,6 +22,10 @@ The first run installs the packages (a few minutes), sets up the saved models an
 
 **Our record.** The History tab keeps a running record of every pick: winners, against the spread and over/under, graded against the line posted when the pick was made, with units at −110.
 
+**Caesars lines (optional).** Get a free API key at the-odds-api.com, then save it as the only text in `data\odds_api_key.txt` in the NBA APP folder. The app then shows Caesars' spread and total next to DraftKings on each game card, and injury-alert and early-line picks use whichever book has the better number for the side picked. It fetches about every 2 hours from 7 AM to 7 PM (about 400 of the free plan's 500 monthly credits) and stops for the month if credits run low. The gray status line on the History tab shows whether it's on and how many credits are left. `data\` is never published, so the key stays on that PC.
+
+**Early-line picks.** Stats-only picks, flagged when the model is 5+ points off the opening line and the line hasn't moved more than 1.5 points. They covered 55.2% (2024-25) and 53.5% (2025-26) against the opener, but only about 50% against the closing line, so they only work if bet early. They have their own record on the History tab.
+
 To get model updates later, download the repo again (or `git pull`). Your local data in `data/` and `models/` isn't touched.
 
 **For the owner:** `Publish to GitHub.bat` packs the current models and game history into `seed/` and pushes everything to `github.com/drewjunk057/nba-model`.

@@ -61,10 +61,12 @@ def scan(gf: pd.DataFrame, bundle, now: str | None = None, quiet: bool = False) 
         if abs(cur - opn) > MAX_MOVE or min(abs(e_open), abs(e_now)) < MIN_EDGE or (e_open > 0) != (e_now > 0):
             continue
         side_home = e_now > 0
+        from .data.books import best_spread
+        line, book = best_spread(g.game_id, side_home, cur, nowts)
         row = dict(game_id=g.game_id, created_at=now, model_version=bundle.version,
                    side_team=g.home_team if side_home else g.away_team, side_is_home=int(side_home),
-                   home_spread=cur, open_home_spread=opn, model_home_spread=round(-em, 1),
-                   edge_points=round(abs(e_now), 1))
+                   home_spread=line, open_home_spread=opn, model_home_spread=round(-em, 1),
+                   edge_points=round(abs(em + line), 1), book=book)
         with session() as con:
             con.execute(f"INSERT OR IGNORE INTO early_picks ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                         tuple(row.values()))
@@ -72,7 +74,7 @@ def scan(gf: pd.DataFrame, bundle, now: str | None = None, quiet: bool = False) 
     if not quiet:
         for a in new:
             line = a["home_spread"] if a["side_is_home"] else -a["home_spread"]
-            notify(f"Early-line pick: {a['side_team']} {line:+g}",
+            notify(f"Early-line pick: {a['side_team']} {line:+g} ({a['book']})",
                    f"{a['away']} at {a['home']}. Stats model makes it {a['home']} {a['model_home_spread']:+g}, "
                    f"{a['edge_points']:g} pts off the line. Bet it before the line moves.")
     return new
@@ -100,7 +102,8 @@ def summary() -> dict:
         line = r.home_spread if r.side_is_home else -r.home_spread
         item = dict(game_id=r.game_id, date=r.date, home=r.home_team, away=r.away_team, created_at=r.created_at,
                     pick=f"{r.side_team} {line:+g}", edge_points=r.edge_points,
-                    model_line=f"{r.home_team} {r.model_home_spread:+g}", result=r.result)
+                    model_line=f"{r.home_team} {r.model_home_spread:+g}", result=r.result,
+                    book=getattr(r, "book", None) or "DraftKings")
         if r.result in ("w", "l", "p"):
             rec[r.result] += 1
             rec["units"] += (100 / 110) if r.result == "w" else (-1.0 if r.result == "l" else 0.0)
@@ -126,5 +129,6 @@ def active(game_ids: list[str]) -> dict:
     a = read_df(f"SELECT * FROM early_picks WHERE game_id IN ({','.join('?' * len(game_ids))})", game_ids)
     return {r.game_id: dict(side_team=r.side_team, side_is_home=int(r.side_is_home), home_spread=r.home_spread,
                             open_home_spread=r.open_home_spread, model_home_spread=r.model_home_spread,
-                            edge_points=r.edge_points, created_at=r.created_at, result=r.result)
+                            edge_points=r.edge_points, created_at=r.created_at, result=r.result,
+                            book=getattr(r, "book", None) or "DraftKings")
             for r in a.itertuples()}

@@ -135,6 +135,12 @@ def run_nightly(as_of: date | None = None, force_retrain: bool = False,
         import logging
         logging.getLogger("record").warning("record import failed: %r", e)
     ing = ingest_feed(feed_dir, as_of)
+    try:                                       # Caesars lines, when an Odds API key is saved
+        from .data.books import refresh as refresh_books
+        refresh_books()
+    except Exception as e:
+        import logging
+        logging.getLogger("books").warning("Caesars refresh failed: %r", e)
     gf = build_all(persist=True)
     settled = settle()
 

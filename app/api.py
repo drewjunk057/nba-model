@@ -227,6 +227,11 @@ def games(date: str):
     for g in payloads:
         if g["game_id"] in al:
             g["alert"] = al[g["game_id"]]
+    from .data.books import lines_for
+    bl = lines_for([g["game_id"] for g in payloads])
+    for g in payloads:
+        if g["game_id"] in bl:
+            g["market"]["caesars"] = bl[g["game_id"]]
     from .early import active as early_active
     ea = early_active([g["game_id"] for g in payloads])
     for g in payloads:
@@ -430,6 +435,8 @@ def _record_status() -> dict:
         st["app_version"] = (json.loads((DATA_DIR / "app_version.json").read_text()).get("sha") or "")[:7] or None
     except Exception:
         pass
+    from .data.books import api_key, status as books_status
+    st["caesars"] = dict(books_status(), on=bool(api_key()))
     return st
 
 

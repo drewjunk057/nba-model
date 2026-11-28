@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS early_picks (
     result TEXT, closing_home_spread REAL, settled_at TEXT
 );
 
+-- Other sportsbooks' current lines (Caesars, via The Odds API), one row per game and book.
+CREATE TABLE IF NOT EXISTS book_lines (
+    game_id TEXT NOT NULL, book TEXT NOT NULL, home_spread REAL, home_spread_price REAL,
+    away_spread_price REAL, total REAL, over_price REAL, under_price REAL, fetched_at TEXT,
+    PRIMARY KEY (game_id, book)
+);
+
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     run_at TEXT PRIMARY KEY, as_of TEXT, ingested INTEGER, settled INTEGER,
     predicted INTEGER, retrained INTEGER, model_version TEXT, notes TEXT
@@ -136,6 +143,9 @@ def init_db():
         for c in ("open_home_spread", "open_total"):      # databases made before opening lines were kept
             if c not in cols:
                 con.execute(f"ALTER TABLE games ADD COLUMN {c} REAL")
+        for t in ("alerts", "early_picks"):               # which book the pick's line came from
+            if "book" not in {r[1] for r in con.execute(f"PRAGMA table_info({t})")}:
+                con.execute(f"ALTER TABLE {t} ADD COLUMN book TEXT")
 
 
 def read_df(sql, params=()):

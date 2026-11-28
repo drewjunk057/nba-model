@@ -91,22 +91,25 @@ def scan(gf: pd.DataFrame, bundle, now: str | None = None) -> list[dict]:
             if unpriced >= UNPRICED_MIN and toward_other >= MIN_EDGE:
                 side_home = not hurt_home
                 side_team = g.home_team if side_home else g.away_team
-                line = g.closing_home_spread if side_home else -g.closing_home_spread
+                from .data.books import best_spread
+                home_line, book = best_spread(g.game_id, side_home, float(g.closing_home_spread), nowts)
+                toward_other += abs(home_line - float(g.closing_home_spread))   # a better number adds value
+                line = home_line if side_home else -home_line
                 players = ", ".join(n.player)
                 reason = (f"{players} ruled out ({team}), worth about {impact:.1f} pts. Line has moved "
-                          f"{max(moved, 0):.1f} since; model sees {toward_other:.1f} pts of value on {side_team} {line:+g}.")
+                          f"{max(moved, 0):.1f} since; model sees {toward_other:.1f} pts of value on {side_team} {line:+g} ({book}).")
                 row = dict(game_id=g.game_id, created_at=now, model_version=bundle.version, side_team=side_team,
-                           side_is_home=int(side_home), home_spread=float(g.closing_home_spread),
+                           side_is_home=int(side_home), home_spread=float(home_line),
                            edge_points=round(toward_other, 1), unpriced_points=round(unpriced, 1),
-                           players=players, reason=reason)
+                           players=players, reason=reason, book=book)
                 with session() as con:
                     con.execute("INSERT OR IGNORE INTO alerts (game_id, created_at, model_version, side_team, side_is_home,"
-                                " home_spread, edge_points, unpriced_points, players, reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                                tuple(row.values()))
+                                " home_spread, edge_points, unpriced_points, players, reason, book)"
+                                " VALUES (?,?,?,?,?,?,?,?,?,?,?)", tuple(row.values()))
                 new_alerts.append(dict(row, away=g.away_team, home=g.home_team, tip_time=g.tip_time))
                 break
     for a in new_alerts:
-        notify(f"Injury edge: {a['side_team']} {a['home_spread'] if a['side_is_home'] else -a['home_spread']:+g}",
+        notify(f"Injury edge: {a['side_team']} {a['home_spread'] if a['side_is_home'] else -a['home_spread']:+g} ({a['book']})",
                a["reason"])
     return new_alerts
 
@@ -152,7 +155,8 @@ def summary() -> dict:
     for r in a.itertuples():
         line = r.home_spread if r.side_is_home else -r.home_spread
         item = dict(game_id=r.game_id, date=r.date, home=r.home_team, away=r.away_team, created_at=r.created_at,
-                    pick=f"{r.side_team} {line:+g}", edge_points=r.edge_points, reason=r.reason, result=r.result)
+                    pick=f"{r.side_team} {line:+g}", edge_points=r.edge_points, reason=r.reason, result=r.result,
+                    book=getattr(r, "book", None) or "DraftKings")
         if r.result in ("w", "l", "p"):
             rec[r.result] += 1
             rec["units"] += (100 / 110) if r.result == "w" else (-1.0 if r.result == "l" else 0.0)
@@ -178,5 +182,6 @@ def active(game_ids: list[str]) -> dict:
     qs = ",".join("?" * len(game_ids))
     a = read_df(f"SELECT * FROM alerts WHERE game_id IN ({qs})", game_ids)
     return {r.game_id: dict(side_team=r.side_team, side_is_home=int(r.side_is_home), home_spread=r.home_spread,
-                            edge_points=r.edge_points, reason=r.reason, created_at=r.created_at, result=r.result)
+                            edge_points=r.edge_points, reason=r.reason, created_at=r.created_at, result=r.result,
+                            book=getattr(r, "book", None) or "DraftKings")
             for r in a.itertuples()}

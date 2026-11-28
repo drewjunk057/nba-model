@@ -272,7 +272,7 @@ function gameRow(g) {
   <button aria-expanded="false">
     <div class="teams">${g.away_team}<span class="at">at</span>${g.home_team}
       <span class="sub">${time}${flags.length ? ' · <span class="flag">' + flags.join(', ') + '</span>' : ''}</span>
-      ${outLine(g.away_team, c.away_out)}${outLine(g.home_team, c.home_out)}${res}</div>
+      ${linesLine(g)}${outLine(g.away_team, c.away_out)}${outLine(g.home_team, c.home_out)}${res}</div>
     <div class="tug" title="Bar = model win probability for ${g.home_team}. Blue tick = market.">
       <div class="nums"><span>${g.home_team} ${pct(p.home_win_prob)}</span><span>${pct(1 - p.home_win_prob)} ${g.away_team}</span></div>
       <div class="bar"><div class="fill" style="width:${p.home_win_prob * 100}%"></div><div class="mid"></div>
@@ -289,6 +289,16 @@ function gameRow(g) {
     ${drivers('Why this total', p, g.drivers.total, false)}
     ${foulsBlock(g)}
   </div></div>`;
+}
+
+function linesLine(g) {
+  const m = g.market, cz = m.caesars;
+  if (!cz || (cz.home_spread == null && cz.total == null)) return '';
+  const pr = v => v == null ? '' : ` (${v > 0 ? '+' : ''}${v})`;
+  const dk = `DraftKings ${g.home_team} ${fmtSpread(m.home_spread)} · O/U ${m.total ?? '—'}`;
+  const cs = `Caesars ${g.home_team} ${cz.home_spread != null ? fmtSpread(cz.home_spread) + pr(cz.home_spread_price) : '—'} · O/U ${cz.total ?? '—'}${pr(cz.over_price)}`;
+  const diff = cz.home_spread != null && m.home_spread != null && cz.home_spread !== m.home_spread;
+  return `<span class="sub" title="Caesars updated ${String(cz.fetched_at || '').replace('T', ' ').slice(0, 16)} UTC">${dk} | ${cs}${diff ? ' <span class="flag">lines differ</span>' : ''}</span>`;
 }
 
 function picksStrip(g) {
@@ -319,13 +329,13 @@ function picksStrip(g) {
     const a = g.alert, aLine = a.side_is_home ? a.home_spread : -a.home_spread;
     const aOk = r && r.home_covered != null ? (r.home_covered === 1) === !!a.side_is_home : null;
     out.push(card('Spread', `${a.side_team} ${fmtSpread(aLine)}`, null, ['strong', 'Injury edge'],
-      `${a.edge_points} pts of value · flagged ${new Date(a.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, aOk,
+      `${a.edge_points} pts of value · ${a.book || 'DraftKings'} line · flagged ${new Date(a.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, aOk,
       'News the line has not absorbed yet. This is the one situation where testing found an edge (54-56% vs early lines).'));
   } else if (g.early_pick) {
     const e = g.early_pick, eLine = e.side_is_home ? e.home_spread : -e.home_spread;
     const eOk = r && r.home_covered != null ? (r.home_covered === 1) === !!e.side_is_home : null;
     out.push(card('Spread', `${e.side_team} ${fmtSpread(eLine)}`, null, ['lean', 'Early line'],
-      `Stats model: ${g.home_team} ${fmtSpread(e.model_home_spread)} · ${e.edge_points} pts off · flagged ${new Date(e.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, eOk,
+      `Stats model: ${g.home_team} ${fmtSpread(e.model_home_spread)} · ${e.edge_points} pts off · ${e.book || 'DraftKings'} line · flagged ${new Date(e.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, eOk,
       'Stats-only pick against the opening line. In testing, picks 5+ points off the opener covered 55.2% and 53.5% (52.4% breaks even), but only about 50% once the line had moved. Bet early and small until it has a few hundred picks.'));
   } else if (m.home_spread != null && p.home_covers_prob != null) {
     const homeCov = p.home_covers_prob >= .5, cp = Math.max(p.home_covers_prob, 1 - p.home_covers_prob);
@@ -466,7 +476,7 @@ function alertsHtml(a) {
   if (!a) return '';
   const R = a.record, n = R.w + R.l;
   const mark = o => o === 'w' ? '<span class="chip hit">✓</span>' : o === 'l' ? '<span class="chip miss">✗</span>' : o === 'p' ? '<span class="chip">push</span>' : '';
-  const rows = a.alerts.slice(0, 30).map(x => `<tr><td>${x.date}</td><td>${x.away} at ${x.home}</td><td>${x.pick} ${mark(x.result)}</td>
+  const rows = a.alerts.slice(0, 30).map(x => `<tr><td>${x.date}</td><td>${x.away} at ${x.home}</td><td>${x.pick} <span class="sub">${x.book || ''}</span> ${mark(x.result)}</td>
     <td class="n">${x.edge_points}</td><td class="n">${x.clv_points != null ? sgn(x.clv_points, 1) : '—'}</td><td>${x.final || 'Pending'}</td></tr>`).join('');
   return `<h3 style="font:600 22px var(--display);margin:24px 0 8px">Injury alerts</h3>
     <div style="display:flex;gap:32px;flex-wrap:wrap;margin-bottom:8px">
@@ -480,7 +490,7 @@ function earlyHtml(a) {
   if (!a) return '';
   const R = a.record, n = R.w + R.l;
   const mark = o => o === 'w' ? '<span class="chip hit">✓</span>' : o === 'l' ? '<span class="chip miss">✗</span>' : o === 'p' ? '<span class="chip">push</span>' : '';
-  const rows = a.picks.slice(0, 30).map(x => `<tr><td>${x.date}</td><td>${x.away} at ${x.home}</td><td>${x.pick} ${mark(x.result)}</td>
+  const rows = a.picks.slice(0, 30).map(x => `<tr><td>${x.date}</td><td>${x.away} at ${x.home}</td><td>${x.pick} <span class="sub">${x.book || ''}</span> ${mark(x.result)}</td>
     <td>${x.model_line}</td><td class="n">${x.edge_points}</td><td class="n">${x.clv_points != null ? sgn(x.clv_points, 1) : '—'}</td><td>${x.final || 'Pending'}</td></tr>`).join('');
   return `<h3 style="font:600 22px var(--display);margin:24px 0 8px">Early-line picks</h3>
     <div style="display:flex;gap:32px;flex-wrap:wrap;margin-bottom:8px">
@@ -490,11 +500,16 @@ function earlyHtml(a) {
     <p class="note">Stats only, no injury information. A pick fires when the model is ${a.min_edge}+ points off both the opening and the current line, and the line hasn't moved more than 1.5 points since it opened. Graded at the line when it fired. Testing: 55.2% (2024-25) and 53.5% (2025-26); judge it after a few hundred picks.</p>
     ${rows ? `<table><tr><th>Date</th><th>Game</th><th>Pick</th><th>Model line</th><th>Edge</th><th>Line move</th><th>Final</th></tr>${rows}</table>` : '<p class="note">No early-line picks yet.</p>'}`;
 }
+function caesarsStatus(c) {
+  if (!c || !c.on) return 'Caesars lines: off (no Odds API key saved in data\\odds_api_key.txt).';
+  if (c.error) return `Caesars lines: last fetch failed (${c.error}).`;
+  return `Caesars lines: on, last fetch ${c.last_fetch ? String(c.last_fetch).replace('T', ' ').slice(0, 16) : 'not yet'}${c.remaining != null ? ', ' + c.remaining + ' API credits left this month' : ''}.`;
+}
 function recordStatus(rc) {
   const s = rc && rc.status;
   if (!s) return '';
   const when = v => v ? String(v).replace('T', ' ').slice(0, 16) : 'never';
-  return `<p class="note" style="color:var(--muted)">This copy (${s.copy}${s.app_version ? ', version ' + s.app_version : ''}): ${s.picks_logged ?? '?'} picks logged, last pick ${when(s.last_pick)}, last update ${when(s.last_update)}${s.model_version ? ', model ' + s.model_version : ''}.${s.db_error ? ' Database error: ' + s.db_error : ''}</p>`;
+  return `<p class="note" style="color:var(--muted)">This copy (${s.copy}${s.app_version ? ', version ' + s.app_version : ''}): ${s.picks_logged ?? '?'} picks logged, last pick ${when(s.last_pick)}, last update ${when(s.last_update)}${s.model_version ? ', model ' + s.model_version : ''}.${s.db_error ? ' Database error: ' + s.db_error : ''} ${caesarsStatus(s.caesars)}</p>`;
 }
 function recordBlock(rc) {
   if (!rc) return `<h3 style="font:600 22px var(--display);margin:24px 0 8px">Our record</h3>
