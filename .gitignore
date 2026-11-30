@@ -14,3 +14,6 @@ scripts/probe.py
 
 # marks a development copy (never self-updates)
 .dev
+
+# official injury report PDFs saved by hand
+Injury-Report_*.pdf

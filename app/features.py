@@ -207,7 +207,9 @@ def team_features(games, box, inj, teams) -> pd.DataFrame:
     is_out = inj.status == "OUT"
     inj["star_out"] = ((inj.is_star == 1) & is_out).astype(int)
     inj["star_questionable"] = ((inj.is_star == 1) & ~is_out).astype(int)
-    inj["missing_minutes"] = inj.minutes_share * np.where(is_out, 1.0, 0.5)
+    # only OUT counts as missing: the model learns from box scores, where every
+    # absence is a player who sat; most questionable/day-to-day players play
+    inj["missing_minutes"] = inj.minutes_share * np.where(is_out, 1.0, 0.0)
     agg = inj.groupby(["game_id", "team"], as_index=False).agg(
         star_out=("star_out", "max"), star_questionable=("star_questionable", "max"),
         missing_minutes=("missing_minutes", "sum"))

@@ -439,7 +439,19 @@ def fetch(out_dir: Path, cache_dir: Path, seasons: list[int], today: date | None
                 log.warning("roster %s failed: %s", futs[f], e)
     progress(f"Rosters: {len(rosters)} players on {len({r['team'] for r in rosters})} teams")
 
-    return write_feed(all_games, summaries, inj_report, out_dir, today, rosters)
+    official = None
+    try:                                     # the NBA's own injury report, when it can be read
+        from .official import latest as official_latest
+        official = official_latest()
+        if official:
+            progress(f"Official injury report {official['report_time']}: {len(official['rows'])} players, "
+                     f"{len(official['filed'])} teams filed")
+        else:
+            from .official import status as official_status
+            progress(f"Official injury report unavailable ({official_status().get('error')}); using ESPN's")
+    except Exception as e:
+        log.warning("official injury report failed: %r", e)
+    return write_feed(all_games, summaries, inj_report, out_dir, today, rosters, official=official)
 
 
 def parse_roster_player(a: dict, team: str) -> dict:
@@ -521,11 +533,12 @@ class PlayerState:
         return {pid for _, pid in sorted(cands, reverse=True)[:2]}
 
 
-def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters=None) -> dict:
+def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters=None, official=None) -> dict:
     games = sorted({g["game_id"]: g for g in games}.values(), key=lambda g: (g["date"], g["tip_time"] or "", g["game_id"]))
     game_rows, box_rows, inj_rows = [], [], []
     state = PlayerState()
     recent = {}          # team -> deque of {player_id: (name, minutes)} for its last games
+    recent_season = {}   # team -> season its rotation window covers
     missing_box = missing_lines = 0
 
     for g in games:
@@ -568,7 +581,8 @@ def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters
         # availability BEFORE this game. Two signals, because older ESPN box
         # scores don't list injured inactives:
         #  1. listed as did-not-play for any reason except a coach's decision
-        #  2. a rotation player over the team's last 10 games who didn't appear
+        #  2. a rotation player over the team's last 10 games (this season) who didn't
+        #     appear, unless he has since played for another team (trade, release)
         for t in (h, a):
             stars = state.stars(t, g["season"])
             team_players = [p for p in sm["players"] if p["team"] == t]
@@ -577,14 +591,18 @@ def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters
             absent = {p["player_id"]: (p["player"], p["reason"].title()) for p in team_players
                       if p["dnp"] and "COACH" not in p["reason"]}
             apps, mins, names = {}, {}, {}
+            if recent_season.get(t) != g["season"]:      # new season: last season's rotation
+                recent[t] = deque(maxlen=ROT_WINDOW)      # says nothing about who's still there
+                recent_season[t] = g["season"]
             for gm in recent.get(t, ()):
                 for pid, (nm, mn) in gm.items():
                     apps[pid] = apps.get(pid, 0) + 1
                     mins[pid] = mins.get(pid, 0.0) + mn
                     names[pid] = nm
             for pid, n in apps.items():
+                moved = state.p.get(pid, {}).get("team") not in (None, t)   # has since played elsewhere
                 if (n >= ROT_MIN_APPS and mins[pid] / n >= ROT_MIN_MPG and pid not in appeared
-                        and pid not in scratched and pid not in absent):
+                        and pid not in scratched and pid not in absent and not moved):
                     absent[pid] = (names[pid], "Did not play")
             for pid, (name, reason) in absent.items():
                 s = state.get(pid, g["season"])
@@ -595,7 +613,7 @@ def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters
                     continue
                 inj_rows.append(dict(game_id=g["game_id"], team=t, player=name,
                                      is_star=int(pid in stars), minutes_share=share,
-                                     status="OUT", reported_at=tip, reason=reason))
+                                     status="OUT", reported_at=tip, reason=reason, source="box score"))
             dq = recent.setdefault(t, deque(maxlen=ROT_WINDOW))
             dq.append({p["player_id"]: (p["player"], p["minutes"]) for p in team_players
                        if not p["dnp"] and p["minutes"] > 0})
@@ -611,17 +629,47 @@ def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters
     upcoming = [r for r in game_rows if r["home_score"] is None]
     cur_season = upcoming[0]["season"] if upcoming else None
     matched = 0
-    for r in inj_report:
-        pid = by_name.get((r["team"], _norm(r["player"]))) or by_name.get((None, _norm(r["player"])))
+
+    def _lookup(team, player):
+        pid = by_name.get((team, _norm(player))) or by_name.get((None, _norm(player)))
         s = state.get(pid, cur_season) if pid else None
         share = round(min(state.mpg(s) / TEAM_MINUTES, 0.25), 4) if s else 0.0
-        is_star = int(bool(pid) and pid in state.stars(r["team"], cur_season)) if cur_season else 0
-        matched += bool(pid)
+        is_star = int(bool(pid) and pid in state.stars(team, cur_season)) if cur_season else 0
+        return pid, share, is_star
+
+    # games whose team has filed the official report: that list replaces ESPN's
+    filed = set()
+    if official:
+        filed_keys = official["filed"]
         for gm in upcoming:
-            if r["team"] in (gm["home_team"], gm["away_team"]):
-                inj_rows.append(dict(game_id=gm["game_id"], team=r["team"], player=r["player"],
-                                     is_star=is_star, minutes_share=share, status=r["status"],
-                                     reported_at=r["reported_at"], reason=r["comment"][:120]))
+            for t in (gm["home_team"], gm["away_team"]):
+                if (gm["date"], t) in filed_keys:
+                    filed.add((gm["game_id"], t))
+    for r in inj_report:
+        pid, share, is_star = _lookup(r["team"], r["player"])
+        matched += bool(pid)
+        team_games = [gm for gm in upcoming if r["team"] in (gm["home_team"], gm["away_team"])]
+        if r["status"] != "OUT":
+            team_games = team_games[:1]     # day-to-day / questionable: the next game only
+        for gm in team_games:
+            if (gm["game_id"], r["team"]) in filed:
+                continue
+            inj_rows.append(dict(game_id=gm["game_id"], team=r["team"], player=r["player"],
+                                 is_star=is_star, minutes_share=share, status=r["status"],
+                                 reported_at=r["reported_at"], reason=r["comment"][:120], source="ESPN"))
+    official_used = 0
+    for r in (official or {}).get("rows", []):
+        if r["status"] == "AVAILABLE" or r["reason"].lower().startswith("g league"):
+            continue                        # probable/available play; two-way G League assignments aren't injuries
+        gm = next((g for g in upcoming if g["date"] == r["date"] and r["team"] in (g["home_team"], g["away_team"])), None)
+        if gm is None or (gm["game_id"], r["team"]) not in filed:
+            continue
+        pid, share, is_star = _lookup(r["team"], r["player"])
+        inj_rows.append(dict(game_id=gm["game_id"], team=r["team"], player=r["player"],
+                             is_star=is_star, minutes_share=share, status=r["status"],
+                             reported_at=official.get("report_time") or today.isoformat(),
+                             reason=f"{r['raw_status']}: {r['reason']}"[:120], source="NBA report"))
+        official_used += 1
 
     # current rosters joined to each player's real averages
     roster = []
@@ -641,7 +689,7 @@ def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters
     pd.DataFrame(game_rows).to_csv(out_dir / "games.csv", index=False)
     pd.DataFrame(box_rows).to_csv(out_dir / "team_box.csv", index=False)
     idf = pd.DataFrame(inj_rows, columns=["game_id", "team", "player", "is_star", "minutes_share",
-                                          "status", "reported_at", "reason"])
+                                          "status", "reported_at", "reason", "source"])
     idf = idf.drop_duplicates(["game_id", "team", "player"])
     idf.to_csv(out_dir / "injuries.csv", index=False)
     pd.DataFrame([dict(team=t, name=v[0], lat=v[1], lon=v[2]) for t, v in TEAMS.items()]
@@ -653,6 +701,8 @@ def write_feed(games, summaries, inj_report, out_dir: Path, today: date, rosters
         games=len(gdf), completed=len(played), upcoming=int(gdf.home_score.isna().sum()) if len(gdf) else 0,
         box_scores=len(box_rows) // 2, missing_box_scores=missing_box, games_without_lines=missing_lines,
         availability_rows=len(idf), injury_report_players=len(inj_report),
+        official_report=(official or {}).get("report_time"), official_players_used=official_used,
+        official_teams_filed=len(filed),
         injury_report_matched=matched, roster_players=len(roster),
         line_coverage=round(1 - missing_lines / max(len(gdf), 1), 3),
         seasons=played.groupby("season").size().to_dict() if len(played) else {},

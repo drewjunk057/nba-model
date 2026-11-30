@@ -381,7 +381,8 @@ function foulsBlock(g) {
 function outLine(team, list) {
   if (!list || !list.length) return '';
   const fmt = p => `<span class="${p.status === 'OUT' ? '' : 'q'}">${p.star ? '<b>' + p.player + '</b>' : p.player}${p.status === 'OUT' ? '' : ' (questionable)'}</span>`;
-  return `<span class="outs">${team} without: ${list.slice(0, 5).map(fmt).join(', ')}${list.length > 5 ? ` +${list.length - 5}` : ''}</span>`;
+  const src = [...new Set(list.map(p => p.source).filter(s => s && s !== 'box score'))].join(' + ');
+  return `<span class="outs">${team} without: ${list.slice(0, 5).map(fmt).join(', ')}${list.length > 5 ? ` +${list.length - 5}` : ''}${src ? ` <span class="q">· ${src}</span>` : ''}</span>`;
 }
 
 function drivers(title, p, list, isProb) {
@@ -427,10 +428,23 @@ function calChart(cal, color) {
     <text x="${x(.5) - 30}" y="${H - 10}">predicted</text>${pts}</svg>`;
 }
 const row = (k, v, b) => `<tr><td>${k}</td><td class="n">${v}</td><td class="n" style="color:var(--market)">${b ?? ''}</td></tr>`;
+function liveRecordBox(rc) {
+  if (!rc || !rc.record) return '';
+  const R = rc.record, cell = (name, x) => {
+    const n = x.w + x.l;
+    return `<div class="stat" style="min-width:150px">${name}<b>${x.w}-${x.l}${x.p ? '-' + x.p : ''}</b>${n ? pct(x.pct) + (name === 'Winners' ? '' : ' · <span class="' + (x.units >= 0 ? 'pos' : 'neg') + '">' + sgn(x.units, 2) + 'u</span>') : 'No graded picks'}</div>`;
+  };
+  const e = rc.early && rc.early.record, al = rc.alerts && rc.alerts.record;
+  return `<h3 style="font:600 22px var(--display);margin:20px 0 8px">Live record (this copy)</h3>
+  <div style="display:flex;gap:32px;flex-wrap:wrap">${cell('Winners', R.winner)}${cell('Spread', R.spread)}${cell('Over/under', R.total)}
+    ${al ? cell('Injury alerts', al) : ''}${e ? cell('Early-line', e) : ''}</div>
+  <p class="note">${rc.graded} graded, ${rc.pending} pending. Updates as games finish; full list on the History tab. The tables below are a fixed test on last season and don't change with new games.</p>`;
+}
 async function loadModel() {
-  const m = await api('/api/model'), ev = m.evaluation.models, w = ev.win, s = ev.spread, t = ev.total;
+  const [m, rc] = await Promise.all([api('/api/model'), api('/api/record').catch(() => null)]);
+  const ev = m.evaluation.models, w = ev.win, s = ev.spread, t = ev.total;
   const imp = k => Object.entries(m.importances[k]).slice(0, 8).map(([f, v]) => `<tr><td>${label(f)}</td><td class="n">${(v * 100).toFixed(1)}%</td></tr>`).join('');
-  $('#model').innerHTML = `
+  $('#model').innerHTML = `${liveRecordBox(rc)}
   <p class="note" style="margin-top:20px">Version <b>${m.model_version}</b>, trained ${m.trained_at.replace('T', ' ')} on games through ${m.trained_through}.
   Out-of-sample results below come from the ${m.evaluation.test_season} season, held out entirely from training. Blue figures are the baseline to beat.</p>
   <div class="metrics">
@@ -500,6 +514,11 @@ function earlyHtml(a) {
     <p class="note">Stats only, no injury information. A pick fires when the model is ${a.min_edge}+ points off both the opening and the current line, and the line hasn't moved more than 1.5 points since it opened. Graded at the line when it fired. Testing: 55.2% (2024-25) and 53.5% (2025-26); judge it after a few hundred picks.</p>
     ${rows ? `<table><tr><th>Date</th><th>Game</th><th>Pick</th><th>Model line</th><th>Edge</th><th>Line move</th><th>Final</th></tr>${rows}</table>` : '<p class="note">No early-line picks yet.</p>'}`;
 }
+function officialStatus(o) {
+  if (!o || (!o.ok && !o.error)) return 'Official NBA injury report: not checked yet.';
+  if (!o.ok) return `Official NBA injury report: not used (${o.error}); using ESPN's.`;
+  return `Official NBA injury report: ${String(o.report_time || '').replace('T', ' ').slice(0, 16)} ET, ${o.teams_filed} team-games filed.`;
+}
 function caesarsStatus(c) {
   if (!c || !c.on) return 'Caesars lines: off (no Odds API key saved in data\\odds_api_key.txt).';
   if (c.error) return `Caesars lines: last fetch failed (${c.error}).`;
@@ -509,7 +528,7 @@ function recordStatus(rc) {
   const s = rc && rc.status;
   if (!s) return '';
   const when = v => v ? String(v).replace('T', ' ').slice(0, 16) : 'never';
-  return `<p class="note" style="color:var(--muted)">This copy (${s.copy}${s.app_version ? ', version ' + s.app_version : ''}): ${s.picks_logged ?? '?'} picks logged, last pick ${when(s.last_pick)}, last update ${when(s.last_update)}${s.model_version ? ', model ' + s.model_version : ''}.${s.db_error ? ' Database error: ' + s.db_error : ''} ${caesarsStatus(s.caesars)}</p>`;
+  return `<p class="note" style="color:var(--muted)">This copy (${s.copy}${s.app_version ? ', version ' + s.app_version : ''}): ${s.picks_logged ?? '?'} picks logged, last pick ${when(s.last_pick)}, last update ${when(s.last_update)}${s.model_version ? ', model ' + s.model_version : ''}.${s.db_error ? ' Database error: ' + s.db_error : ''} ${caesarsStatus(s.caesars)} ${officialStatus(s.official_report)}</p>`;
 }
 function recordBlock(rc) {
   if (!rc) return `<h3 style="font:600 22px var(--display);margin:24px 0 8px">Our record</h3>

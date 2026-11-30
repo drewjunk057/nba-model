@@ -41,6 +41,8 @@ def _needs_retrain(as_of: date) -> bool:
         return True
     if "early" not in meta.get("anchored", []):   # trained before the early-line model: retrain once
         return True
+    if not meta.get("absences_v2"):     # trained on the old absence data (players who'd changed teams): retrain once
+        return True
     trained = date.fromisoformat(meta.get("trained_as_of", meta["trained_through"]))
     return (as_of - trained).days >= RETRAIN_EVERY_DAYS
 

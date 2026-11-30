@@ -42,7 +42,8 @@ def state():
             for r in inj.sort_values("minutes_share", ascending=False).itertuples():
                 if r.minutes_share >= 0.04 or r.is_star:
                     out.setdefault((r.game_id, r.team), []).append(
-                        dict(player=r.player, status=r.status, star=int(r.is_star)))
+                        dict(player=r.player, status=r.status, star=int(r.is_star),
+                             source=getattr(r, "source", None) if isinstance(getattr(r, "source", None), str) else None))
             _cache.update(key=key, raw=(games, box, inj, teams), tf=tf, gf=game_features(games, tf, inj),
                           bundle=ModelBundle(), out=out)
         return _cache
@@ -437,6 +438,8 @@ def _record_status() -> dict:
         pass
     from .data.books import api_key, status as books_status
     st["caesars"] = dict(books_status(), on=bool(api_key()))
+    from .data.official import status as official_status
+    st["official_report"] = official_status()
     return st
 
 

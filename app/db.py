@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS injuries (
     minutes_share REAL NOT NULL,   -- share of team minutes player normally plays
     status        TEXT NOT NULL,   -- OUT / QUESTIONABLE
     reported_at   TEXT NOT NULL,
+    source        TEXT,            -- NBA report / ESPN / box score
     PRIMARY KEY (game_id, team, player)
 );
 
@@ -143,6 +144,8 @@ def init_db():
         for c in ("open_home_spread", "open_total"):      # databases made before opening lines were kept
             if c not in cols:
                 con.execute(f"ALTER TABLE games ADD COLUMN {c} REAL")
+        if "source" not in {r[1] for r in con.execute("PRAGMA table_info(injuries)")}:
+            con.execute("ALTER TABLE injuries ADD COLUMN source TEXT")
         for t in ("alerts", "early_picks"):               # which book the pick's line came from
             if "book" not in {r[1] for r in con.execute(f"PRAGMA table_info({t})")}:
                 con.execute(f"ALTER TABLE {t} ADD COLUMN book TEXT")

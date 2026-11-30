@@ -100,7 +100,7 @@ def player_rows(inj: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     last = max(vals) if vals else None
     d["value"] = [vals.get(m, vals.get(last, pd.Series(dtype=float))).get(pid, 0.0) if isinstance(pid, str) else 0.0
                   for m, pid in zip(d.month, d.player_id)]
-    weight = np.where(d.status.astype(str).str.upper() == "OUT", 1.0, 0.5)
+    weight = np.where(d.status.astype(str).str.upper() == "OUT", 1.0, 0.0)   # questionable: assume he plays
     d["impact"] = d.value * d.minutes_share * 240 / 48 * weight
     return d
 

@@ -33,7 +33,7 @@ LINE_COLS = ["closing_home_spread", "closing_total", "home_moneyline", "away_mon
              "open_home_spread", "open_total"]
 BOX_COLS = ["game_id", "team", "opp", "is_home", "pts", "poss", "fga", "fgm",
             "fg3m", "fta", "ftm", "tov", "orb", "drb", "opp_drb"]
-INJ_COLS = ["game_id", "team", "player", "is_star", "minutes_share", "status", "reported_at"]
+INJ_COLS = ["game_id", "team", "player", "is_star", "minutes_share", "status", "reported_at", "source"]
 
 
 def _require(df: pd.DataFrame, cols: list[str], name: str):
@@ -80,6 +80,8 @@ def ingest_feed(feed_dir: Path, as_of: date, lookahead_days: int = 7) -> dict:
             games[c] = None
     _require(games, GAME_COLS, "games.csv")
     _require(box, [c for c in BOX_COLS if c != "poss"], "team_box.csv")
+    if "source" not in inj.columns:                  # feeds that don't say where a row came from
+        inj["source"] = None
     _require(inj, INJ_COLS, "injuries.csv")
 
     if "poss" not in box.columns:
@@ -139,6 +141,15 @@ def ingest_feed(feed_dir: Path, as_of: date, lookahead_days: int = 7) -> dict:
             if pending:
                 con.execute(f"DELETE FROM injuries WHERE game_id IN ({','.join('?' * len(pending))})",
                             pending)
+        # Finished games: absences are rebuilt from the box scores on every update,
+        # so replace each finished game's rows instead of only adding to them
+        # (otherwise a corrected absence list keeps its old, wrong rows).
+        done = list(played["game_id"])
+        if done and (feed_dir / "games.csv").exists() and inj["game_id"].isin(done).any():
+            con.execute("CREATE TEMP TABLE IF NOT EXISTS _done (game_id TEXT PRIMARY KEY)")
+            con.execute("DELETE FROM _done")
+            con.executemany("INSERT OR IGNORE INTO _done VALUES (?)", [(g,) for g in done])
+            con.execute("DELETE FROM injuries WHERE game_id IN (SELECT game_id FROM _done)")
         _upsert(con, "injuries", inj[INJ_COLS])
         after = con.execute("SELECT COUNT(*) FROM games WHERE home_score IS NOT NULL").fetchone()[0]
     return dict(new_results=after - before, upcoming=len(upcoming), as_of=as_of_s)

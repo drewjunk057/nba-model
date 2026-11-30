@@ -297,7 +297,7 @@ def train_production(gf: pd.DataFrame, report: dict, as_of: str | None = None) -
         trained_through=str(played.date.max()), trained_as_of=as_of or datetime.now().date().isoformat(),
         n_train=n_train,
         features=FEATURE_SETS, sigma_total=report["sigma"], sigma_margin=report.get("sigma_margin"),
-        sigma_early=report.get("sigma_early"), early_min_edge=EARLY_MIN_EDGE,
+        sigma_early=report.get("sigma_early"), early_min_edge=EARLY_MIN_EDGE, absences_v2=True,
         win_anchor="market", anchored=list(ANCHORED),
         importances=importances,
         evaluation={k: v for k, v in report.items() if k != "backtest"},
